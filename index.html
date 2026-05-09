@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Genome Insight Analyzer</title>
+
+    <!-- Tailwind CSS (UI styling) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;900&display=swap" rel="stylesheet">
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body { font-family: 'Nunito', sans-serif; }
+        .bg-gradient-soft { background: linear-gradient(135deg, #E0F2FE 0%, #F5F3FF 100%); }
+        @keyframes pulse-soft {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+        .animate-pulse-soft { animation: pulse-soft 2s infinite; }
+    </style>
+</head>
+<body class="bg-[#FDFEFE] selection:bg-purple-100">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- SVG Icon Components ---
+        const IconSVG = ({ children, size = 24, className = "" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={className}>
+                {children}
+            </svg>
+        );
+        const Upload = (p) => <IconSVG {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></IconSVG>;
+        const Dna = (p) => <IconSVG {...p}><path d="m8 22 8-22"/><path d="m16 22-8-22"/><path d="M8 12h8"/><path d="M10 6h4"/><path d="M10 18h4"/></IconSVG>;
+        const Database = (p) => <IconSVG {...p}><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></IconSVG>;
+        const Zap = (p) => <IconSVG {...p}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></IconSVG>;
+        const BarChart3 = (p) => <IconSVG {...p}><line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/></IconSVG>;
+        const Info = (p) => <IconSVG {...p}><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="16" y2="12"/><line x1="12" x2="12.01" y1="8" y2="8"/></IconSVG>;
+        const FileText = (p) => <IconSVG {...p}><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/><line x1="10" x2="8" y1="9" y2="9"/></IconSVG>;
+        const Activity = (p) => <IconSVG {...p}><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></IconSVG>;
+        const AlertCircle = (p) => <IconSVG {...p}><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></IconSVG>;
+
+        // --- Custom Chart Component ---
+        const CustomBarChart = ({ data }) => {
+            const totalVal = data.reduce((sum, item) => sum + item.value, 0);
+            return (
+                <div className="flex flex-col gap-6 py-4 h-full justify-center">
+                    {data.map((item, idx) => {
+                        const widthPct = totalVal === 0 ? 0 : (item.value / totalVal) * 100;
+                        return (
+                            <div key={idx} className="flex items-center gap-4 group">
+                                <span className="w-20 text-sm font-bold text-slate-500 text-right shrink-0">{item.name}</span>
+                                <div className="flex-1 h-10 bg-slate-50 rounded-r-3xl relative flex items-center">
+                                    <div 
+                                        className="h-full rounded-r-3xl flex items-center px-4 transition-all duration-[1000ms] shadow-sm"
+                                        style={{ width: `${Math.max(widthPct, 2)}%`, backgroundColor: item.fill }}
+                                    ></div>
+                                    <span className="absolute left-full ml-4 text-sm font-bold opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap" style={{ color: item.fill }}>
+                                        {item.value.toLocaleString()} ({widthPct.toFixed(1)}%)
+                                    </span>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [loading, setLoading] = useState(false);
+            const [analysisData, setAnalysisData] = useState(null);
+            const [error, setError] = useState(null);
+
+            const analyzeFile = async (e) => {
+                const selectedFile = e.target.files[0];
+                if (!selectedFile) return;
+
+                setLoading(true);
+                setError(null);
+                setAnalysisData(null);
+
+                const reader = new FileReader();
+                
+                // 파일 확장자 확인
+                const fileName = selectedFile.name;
+                const fileExtension = fileName.split('.').pop().toLowerCase();
+                const isGenomicFile = ['fasta', 'fa', 'fastq', 'fq', 'txt'].includes(fileExtension);
+
+                if (!isGenomicFile) {
+                    setError("유효한 유전체 파일(.fasta, .fastq 등)이 아닙니다.");
+                    setLoading(false);
+                    return;
+                }
+
+                reader.onload = (event) => {
+                    try {
+                        const content = event.target.result;
+                        const lines = content.split('\n');
+                        
+                        const fileSizeMB = (selectedFile.size / (1024 * 1024)).toFixed(2);
+                        let stats = { totalLength: 0, sequenceCount: 0, gcCount: 0, atCount: 0, nCount: 0, type: '알 수 없음' };
+
+                        // FASTA 분석
+                        if (fileExtension === 'fasta' || fileExtension === 'fa' || content.startsWith('>')) {
+                            stats.type = 'FASTA (유전체 서열)';
+                            lines.forEach(line => {
+                                if (line.startsWith('>')) {
+                                    stats.sequenceCount++;
+                                } else if (line.trim()) {
+                                    const seq = line.trim().toUpperCase();
+                                    stats.totalLength += seq.length;
+                                    stats.gcCount += (seq.match(/[GC]/g) || []).length;
+                                    stats.atCount += (seq.match(/[AT]/g) || []).length;
+                                    stats.nCount += (seq.match(/[N]/g) || []).length;
+                                }
+                            });
+                        } 
+                        // FASTQ 분석
+                        else if (fileExtension === 'fastq' || fileExtension === 'fq' || content.startsWith('@')) {
+                            stats.type = 'FASTQ (시퀀싱 리드)';
+                            stats.sequenceCount = Math.floor(lines.length / 4);
+                            for (let i = 0; i < lines.length; i += 4) {
+                                const seq = lines[i + 1]?.trim().toUpperCase();
+                                if (seq) {
+                                    stats.totalLength += seq.length;
+                                    stats.gcCount += (seq.match(/[GC]/g) || []).length;
+                                    stats.atCount += (seq.match(/[AT]/g) || []).length;
+                                }
+                            }
+                        }
+
+                        const totalBases = stats.gcCount + stats.atCount;
+                        const gcContent = totalBases > 0 ? ((stats.gcCount / totalBases) * 100).toFixed(2) : 0;
+
+                        setAnalysisData({
+                            fileName, 
+                            fileSize: fileSizeMB, 
+                            type: stats.type, 
+                            totalLength: stats.totalLength.toLocaleString(),
+                            sequenceCount: stats.sequenceCount.toLocaleString(),
+                            gcContent: parseFloat(gcContent),
+                            baseDistribution: [
+                                { name: 'G + C', value: stats.gcCount, fill: '#A78BFA' },
+                                { name: 'A + T', value: stats.atCount, fill: '#7DD3FC' },
+                                { name: 'N / 기타', value: stats.nCount, fill: '#CBD5E1' }
+                            ]
+                        });
+                        setLoading(false);
+                    } catch (err) {
+                        setError("파일을 읽는 중 오류가 발생했습니다. 파일 형식을 확인해주세요.");
+                        setLoading(false);
+                    }
+                };
+
+                reader.onerror = () => {
+                    setError("파일 로드 실패: 파일이 너무 크거나 접근 권한이 없습니다.");
+                    setLoading(false);
+                };
+
+                // 초파리 유전체 같은 대용량 파일을 위해 상위 20MB만 샘플링 분석 (브라우저 다운 방지)
+                const sampleSize = 20 * 1024 * 1024; 
+                const blob = selectedFile.slice(0, sampleSize);
+                reader.readAsText(blob);
+            };
+
+            return (
+                <div className="min-h-screen p-4 md:p-8 max-w-6xl mx-auto">
+                    <header className="mb-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                        <div>
+                            <div className="flex items-center gap-3 mb-2">
+                                <div className="bg-gradient-to-br from-sky-400 to-purple-400 p-2.5 rounded-2xl shadow-lg">
+                                    <Dna className="text-white" size={32} />
+                                </div>
+                                <h1 className="text-3xl font-black tracking-tight text-slate-900">
+                                    Genome <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-500 to-purple-500">Insight</span>
+                                </h1>
+                            </div>
+                            <p className="text-slate-400 font-semibold text-sm tracking-wide uppercase">AI-Powered Genomic Analysis Engine</p>
+                        </div>
+                        
+                        <label className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-8 py-4 rounded-2xl font-bold cursor-pointer transition-all shadow-xl active:scale-95 group">
+                            <Upload size={20} className="group-hover:-translate-y-1 transition-transform" />
+                            Raw 데이터 업로드
+                            <input type="file" className="hidden" accept=".fasta,.fa,.fastq,.fq,.txt" onChange={analyzeFile} />
+                        </label>
+                    </header>
+
+                    {!analysisData && !loading && !error && (
+                        <div className="bg-gradient-soft rounded-[3rem] p-16 text-center border border-white shadow-inner">
+                            <div className="w-24 h-24 bg-white rounded-3xl flex items-center justify-center mx-auto mb-8 shadow-sm">
+                                <Database className="text-purple-400" size={40} />
+                            </div>
+                            <h2 className="text-3xl font-black mb-4 text-slate-800">유전체 Raw 파일을 분석하세요</h2>
+                            <p className="text-slate-500 font-medium max-w-md mx-auto mb-10 leading-relaxed text-lg">
+                                초파리, 인간 등 대용량 데이터도 샘플링 기법을 통해 빠르게 핵심 지표를 추출합니다.
+                            </p>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-2xl mx-auto text-left">
+                                <div className="bg-white/60 p-6 rounded-3xl border border-white">
+                                    <h4 className="font-black text-slate-800 mb-2 flex items-center gap-2"><Zap size={18} className="text-sky-500" /> 대용량 지원</h4>
+                                    <p className="text-sm text-slate-500 font-semibold">20MB 이상의 Raw 데이터도 브라우저 멈춤 없이 핵심 구간을 분석합니다.</p>
+                                </div>
+                                <div className="bg-white/60 p-6 rounded-3xl border border-white">
+                                    <h4 className="font-black text-slate-800 mb-2 flex items-center gap-2"><BarChart3 size={18} className="text-purple-500" /> 통계 자동화</h4>
+                                    <p className="text-sm text-slate-500 font-semibold">GC 함량, 서열 길이, 데이터 포맷을 자동으로 판별합니다.</p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {loading && (
+                        <div className="flex flex-col items-center justify-center py-32">
+                            <div className="w-20 h-20 border-4 border-sky-100 border-t-purple-500 rounded-full animate-spin"></div>
+                            <p className="mt-8 text-slate-800 font-black text-xl animate-pulse-soft">초파리 유전체 데이터 해독 중...</p>
+                        </div>
+                    )}
+
+                    {error && (
+                        <div className="bg-red-50 border-2 border-red-100 p-8 rounded-3xl flex items-center gap-6 text-red-700">
+                            <AlertCircle size={40} className="shrink-0" />
+                            <div>
+                                <h3 className="text-xl font-black">분석 실패</h3>
+                                <p className="font-semibold mt-1">{error}</p>
+                            </div>
+                        </div>
+                    )}
+
+                    {analysisData && (
+                        <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                                <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                                    <p className="text-slate-400 text-xs font-black uppercase mb-1">데이터 타입</p>
+                                    <h3 className="text-2xl font-black text-sky-600">{analysisData.type}</h3>
+                                </div>
+                                <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                                    <p className="text-slate-400 text-xs font-black uppercase mb-1">샘플링 길이</p>
+                                    <h3 className="text-2xl font-black text-purple-600">{analysisData.totalLength} bp</h3>
+                                </div>
+                                <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                                    <p className="text-slate-400 text-xs font-black uppercase mb-1">GC 함량</p>
+                                    <h3 className="text-2xl font-black text-indigo-600">{analysisData.gcContent}%</h3>
+                                </div>
+                                <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+                                    <p className="text-slate-400 text-xs font-black uppercase mb-1">파일 크기</p>
+                                    <h3 className="text-2xl font-black text-slate-700">{analysisData.fileSize} MB</h3>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                                <div className="lg:col-span-2 bg-white p-8 rounded-[2.5rem] border border-slate-100 shadow-sm">
+                                    <h3 className="font-black text-xl mb-8 flex items-center gap-3">
+                                        <BarChart3 className="text-sky-400" size={24} />
+                                        염기 조성 분석 결과
+                                    </h3>
+                                    <div className="h-64 w-full">
+                                        <CustomBarChart data={analysisData.baseDistribution} />
+                                    </div>
+                                </div>
+
+                                <div className="bg-white p-8 rounded-[2.5rem] border border-slate-100 shadow-sm">
+                                    <h3 className="font-black text-xl mb-6 flex items-center gap-3">
+                                        <Info className="text-purple-400" size={24} />
+                                        분석 가이드
+                                    </h3>
+                                    <div className="space-y-4 text-sm font-semibold text-slate-600">
+                                        <div className="p-4 bg-slate-50 rounded-2xl">
+                                            <p className="text-slate-900 mb-1">🔬 샘플링 분석 완료</p>
+                                            <p>대용량 파일이므로 앞부분 20MB를 분석했습니다. 전체 통계값과 유사할 가능성이 높습니다.</p>
+                                        </div>
+                                        <div className="p-4 bg-sky-50 rounded-2xl">
+                                            <p className="text-sky-900 mb-1">🧬 초파리 유전체 특징</p>
+                                            <p>D. melanogaster의 평균 GC 함량은 약 42% 내외입니다. 분석 결과와 비교해보세요.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
